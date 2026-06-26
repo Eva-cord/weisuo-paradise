@@ -1,0 +1,73 @@
+﻿微縮樂園 — 給 Codex 的開發任務順序與依據
+範疇定義：帳號驗證與個人資料改為使用 Supabase 持久化儲存；配對對象、破冰題庫、聊天回覆維持企劃書原定的前端靜態模擬資料，不進資料庫。本文件僅排列「需要動到 Supabase」與「依賴它的前置作業」的順序，其餘模組（地圖、配對邏輯、題庫、聊天 UI）可平行開發，見步驟 7。
+任務總覽
+順序
+任務
+依據（一句話）
+1
+建立 Supabase 專案，取得 URL / anon key
+所有後續步驟（schema、auth、前端串接）都依賴這組憑證
+2
+設計並建立 profiles 表
+帳號與個人資料持久化的唯一資料表，需先存在才能設權限
+3
+同步設定 RLS（Row Level Security）
+RLS 必須與建表同一個 commit，分開做會在前端串接時製造難以排查的權限錯誤
+4
+決定 Auth 方式並做登入／註冊頁
+profiles.id 綁定 auth.users.id，沒有登入就沒有可寫入的 user id
+5
+初始化 React 專案（Vite + supabase-js）
+前端框架與 Supabase client 是後續所有畫面開發的基礎
+6
+改寫用戶資料輸入模組，改為讀寫 Supabase
+取代原企劃書「存於瀏覽器記憶體」的暫存設計
+7
+地圖／配對邏輯／題庫／聊天介面（與 Supabase 無耦合）
+範疇不變的模擬資料模組，可與 2–6 平行開發，不需等後端完成
+8
+整合測試：註冊→填資料→登出→重新登入
+唯一能驗證「資料真的持久化」的測試，失敗則回頭查步驟 2 或 3
+9
+部署到 GitHub Pages
+純前端靜態托管，Supabase 為外部 API 呼叫，不影響部署方式
+
+步驟 1：建立 Supabase 專案，取得 Project URL 與 anon key
+在 Supabase 後台建立新專案，記下 Project URL 與 anon public key。
+原因：這是所有後續步驟的前提。Codex 無法在不知道專案憑證的情況下寫 schema、設 RLS 或串接前端，所以排在第一步。
+步驟 2：設計並建立 profiles 表
+把 SQL 直接交給 Codex 執行，不要只用文字描述「建一個 profiles 表」，避免它自行決定欄位型別或漏設外鍵。
+create table profiles (
+  id uuid references auth.users(id) primary key,
+  nickname text not null,
+  age int,
+  interest_tags text[],
+  bio text,
+  created_at timestamptz default now()
+);
+原因：interest_tags 用 text[] 而不另開關聯表，因為標籤集合固定（運動／音樂／咖啡／閱讀／電影／旅遊／美食／藝術），配對邏輯只需比對陣列交集，關聯表是原型階段不必要的複雜度。
+步驟 3：同步設定 RLS（Row Level Security）
+與步驟 2 同一個 commit 完成，不要分開做。
+alter table profiles enable row level security;
+
+create policy "用戶只能存取自己的資料" on profiles
+  for all using (auth.uid() = id);
+原因：Supabase 的表格啟用 RLS 後，預設「無 policy = 全部擋掉」，這是安全機制不是 bug。如果先讓 Codex 接前端再回頭補 RLS，會在串接中途出現一堆「讀不到／寫不進去」的錯誤，而且很難判斷是 RLS 問題還是程式碼問題。schema 與 RLS 必須同步完成，才能讓步驟 4 之後的串接在乾淨的權限基礎上進行。
+步驟 4：決定 Auth 方式並做登入／註冊頁
+選擇 email/password 或 magic link，實作對應的登入與註冊畫面。
+原因：profiles 表的 primary key 綁定 auth.users.id，沒有登入就沒有 user id，個人資料模組在步驟 6 無從寫入。原企劃書流程是「先填資料才進地圖」，現在必須改成「先登入／註冊 → 填資料（寫入 Supabase） → 進地圖」，所以這一步要排在個人資料模組改寫之前。
+步驟 5：初始化 React 專案
+用 Vite 建立 React 專案，安裝 @supabase/supabase-js，並把 Project URL 與 anon key 放進 .env。
+原因：anon key 出現在前端 bundle 是預期行為——Supabase 的安全邊界是 RLS，不是 key 保密，所以不需要糾結要不要隱藏它；但這正是步驟 3 不能省略的原因。這一步要等步驟 1 的憑證到手才能做，所以排在第五。
+步驟 6：改寫用戶資料輸入模組
+把原企劃書的「用戶資料輸入模組」改成：提交時 insert/upsert 到 profiles，登入後 select 帶出資料顯示。
+原因：取代原本「存在 JS 記憶體變數，關閉頁面即清除」的寫法。這一步依賴步驟 2（表已建立）、3（權限已設）、4（已有 user id）、5（client 已初始化），所以排在第六。
+步驟 7：地圖／配對邏輯／題庫／聊天介面
+依照企劃書原樣實作，不碰 Supabase：場景節點渲染、Serendipity Route、標籤比對演算法（比對「登入用戶的 interest_tags」對「靜態模擬名單的 tags」）、本地題庫抽取、模擬聊天 UI。
+原因：這幾塊跟帳號系統無耦合，可以跟步驟 2–6 平行讓 Codex 同時處理，不必等後端做完才開始，能縮短整體開發時程。模擬名單與題庫本身是靜態資料，不需要進資料庫。
+步驟 8：整合測試
+流程：註冊 → 填資料 → 登出 → 重新登入 → 確認資料還在。
+原因：這一步是用來驗證「真的持久化了」，不是測 UI 好不好看。如果重新登入後資料消失，問題一定回到步驟 2（schema）或步驟 3（RLS policy 寫錯方向），測試結果可以直接定位問題範圍。
+步驟 9：部署到 GitHub Pages
+與原企劃書一致，純前端靜態托管即可。
+原因：Supabase 是外部 API 呼叫，不是自架後端伺服器，所以不影響部署方式；唯一要注意的是部署環境也要設好 Supabase 的環境變數。
