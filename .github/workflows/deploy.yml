@@ -1,0 +1,40 @@
+name: Deploy Game to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main # 當代碼推送到 main 分支時觸發
+
+permissions:
+  contents: write # 允許 Action 寫入倉庫以發布至 gh-pages 分支
+
+jobs:
+  build-and-deploy:
+    concurrency: ci-${{ github.ref }} # 防止多個部署衝突
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm install
+
+      - name: Build Project
+        run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+
+      - name: Deploy to GitHub Pages
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: dist # 要發布的編譯資料夾
+          branch: gh-pages # 發布的目標分支
+          clean: true
